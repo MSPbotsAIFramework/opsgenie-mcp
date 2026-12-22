@@ -75,7 +75,7 @@ class GatewayTokenMiddleware:
             _gateway_creds_var.reset(ctx_token)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     """Build the FastMCP server instance and register all Opsgenie tools."""
     # DNS-rebinding protection is a browser-oriented safeguard that rejects
     # non-localhost Host headers with 421. Disable it so the server works
@@ -120,5 +120,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         alert,
     ):
         mod.register(mcp, client_factory)
+
+    from .tools import generated
+
+    generated.register(mcp, client_factory, check_grant=check_grant)
 
     return mcp

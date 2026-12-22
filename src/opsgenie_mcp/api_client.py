@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any
 
 import httpx
@@ -131,6 +132,53 @@ class OpsgenieClient:
         if last_exc:
             raise OpsgenieError(0, f"{last_exc}") from last_exc
         raise OpsgenieError(0, "request failed with no response")
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None = None,
+        json_body: Any = None,
+        form_body: dict | None = None,
+        content: str | None = None,
+        content_type: str | None = None,
+        multipart_body: dict | None = None,
+    ) -> Any:
+        """Generic call for spec-generated tools. Only GET is retried; changes are sent once."""
+        if not path.startswith("/v"):
+            raise ValueError("path must start with /v1 or /v2")
+        headers = self._headers()
+        kwargs: dict[str, Any] = {}
+        if json_body is not None:
+            kwargs["json"] = json_body
+        elif form_body is not None:
+            headers.pop("Content-Type", None)
+            kwargs["data"] = form_body
+        elif multipart_body is not None:
+            headers.pop("Content-Type", None)
+            kwargs["files"] = {
+                k: (None, json.dumps(v) if isinstance(v, (dict, list)) else str(v)) for k, v in multipart_body.items()
+            }
+        elif content is not None:
+            headers["Content-Type"] = content_type or "text/plain"
+            kwargs["content"] = content.encode()
+        url = f"{self._base_url}{path}"
+        attempts = _MAX_RETRIES + 1 if method.upper() == "GET" else 1
+        client = _get_http_client()
+        for attempt in range(attempts):
+            try:
+                resp = await client.request(method, url, headers=headers, params=self._clean_params(params), **kwargs)
+            except httpx.RequestError as e:
+                if attempt < attempts - 1:
+                    await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
+                    continue
+                raise OpsgenieError(0, f"{e or type(e).__name__} (url={url})") from e
+            if resp.status_code in _RETRYABLE_STATUS and attempt < attempts - 1:
+                await asyncio.sleep(self._retry_delay(resp, attempt))
+                continue
+            self._raise_for_status(resp)
+            return self._parse_body(resp)
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")

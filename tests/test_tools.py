@@ -46,7 +46,11 @@ async def test_tools_list_snapshot():
     mcp = create_mcp_server(Settings())
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
-    assert names == set(EXPECTED_TOOLS), f"unexpected tool set: {names}"
+    from opsgenie_mcp.tools.generated_ops import OPS
+
+    generated_reads = {o["name"] for o in OPS if o["cls"] == "read"}
+    # default (no grant gate): hand-written tools + ordinary generated reads only
+    assert names == set(EXPECTED_TOOLS) | generated_reads, f"unexpected tool set: {names}"
 
     by_name = {t.name: t for t in tools}
     for name, (expected_required, expected_hints) in EXPECTED_TOOLS.items():
