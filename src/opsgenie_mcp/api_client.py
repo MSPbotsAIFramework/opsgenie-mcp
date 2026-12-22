@@ -144,10 +144,13 @@ class OpsgenieClient:
         content: str | None = None,
         content_type: str | None = None,
         multipart_body: dict | None = None,
+        headers: dict[str, str] | None = None,
+        side_effect: bool = False,
     ) -> Any:
-        """Generic call for spec-generated tools. Only GET is retried; changes are sent once."""
+        """Generic call for spec-generated tools. Only GET is retried; changes (incl. GET-typed ones flagged side_effect) are sent once."""
         if not path.startswith("/v"):
             raise ValueError("path must start with /v1 or /v2")
+        extra_headers = headers
         headers = self._headers()
         kwargs: dict[str, Any] = {}
         if json_body is not None:
@@ -163,8 +166,10 @@ class OpsgenieClient:
         elif content is not None:
             headers["Content-Type"] = content_type or "text/plain"
             kwargs["content"] = content.encode()
+        if extra_headers:
+            headers.update(extra_headers)
         url = f"{self._base_url}{path}"
-        attempts = _MAX_RETRIES + 1 if method.upper() == "GET" else 1
+        attempts = _MAX_RETRIES + 1 if method.upper() == "GET" and not side_effect else 1
         client = _get_http_client()
         for attempt in range(attempts):
             try:
