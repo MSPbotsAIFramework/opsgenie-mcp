@@ -1,5 +1,17 @@
 """Generated from the vendor OpenAPI spec by t725 gen_tools.py. Do not edit by hand."""
 SPEC_VERSION = '2.0.0'
+# Response keys never returned (keys are lower-cased, not de-camel-cased): contact details, links, secrets, money,
+# custom fields, free-form notes/logs/output, scripts and commands.
+DROP_PATTERN = (
+    r"user_?name|e-?mail|phone|mobile|(^|_)login($|_)|pass(word|wd|phrase|code)|(^|_)pass($|_)|secret|token|api_?key|credential|certificate"
+    r"|signature|(^|_)pin($|_)|otp|bearer|authorization|private_?key"
+    r"|url$|link|href|uri$|published_?id|report_?access"
+    r"|cost(?!_?cent(re|er))|price|margin|profit|revenue|budget|hourly_?rate|billing_?rate|fee$"
+    r"|custom_?fields?"
+    r"|request_?body|automation_?params|uri_?params|script|command|connection_?string|trace|stdout|(^|_)output($|_)"
+    r"|(^|_)logs?($|_)|logs$|notes?($|_)|(^|_)notes?$"
+)
+UNTESTED = True
 OPS = [{'name': 'opsgenie_execute_custom_alert_action',
   'method': 'POST',
   'path': '/v2/alerts/{identifier}/actions/{actionName}',
@@ -2371,7 +2383,7 @@ OPS = [{'name': 'opsgenie_execute_custom_alert_action',
  {'name': 'opsgenie_get_schedule_timeline',
   'method': 'GET',
   'path': '/v2/schedules/{identifier}/timeline',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get Schedule Timeline. Returns schedule timeline with given id or name',
   'params': [{'py': 'identifier',
               'wire': 'identifier',
@@ -3426,7 +3438,7 @@ OPS = [{'name': 'opsgenie_execute_custom_alert_action',
  {'name': 'opsgenie_get_incident',
   'method': 'GET',
   'path': '/v1/incidents/{identifier}',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get Incident. Returns incident with given id, tiny id or alias',
   'params': [{'py': 'identifier',
               'wire': 'identifier',
@@ -3478,7 +3490,7 @@ OPS = [{'name': 'opsgenie_execute_custom_alert_action',
  {'name': 'opsgenie_list_incidents',
   'method': 'GET',
   'path': '/v1/incidents/',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'List incidents. Return list of incidents',
   'params': [{'py': 'query',
               'wire': 'query',
@@ -3554,3 +3566,8 @@ OPS = [{'name': 'opsgenie_execute_custom_alert_action',
                       "id'"}],
   'body': {'kind': 'json', 'req': False, 'desc': 'JSON object with fields: note (* = required)', 'ct': 'application/json'},
   'oid': 'closeIncident'}]
+
+
+from . import generated_review as _review  # noqa: E402  review decisions on top of the table (demotions, local paging)
+
+_review.apply(OPS)

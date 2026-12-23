@@ -34,6 +34,7 @@ _STATUS_TO_CODE: dict[int, tuple[str, bool]] = {
     403: ("unauthorized", False),
     404: ("not_found", False),
     422: ("invalid_argument", False),
+    408: ("upstream_error", True),
     429: ("rate_limited", True),
 }
 
@@ -46,15 +47,44 @@ def _classify(status_code: int) -> tuple[str, bool]:
     return "invalid_argument", False
 
 
+MAYBE_DONE = (
+    "The change may have executed: no clear answer came back from Opsgenie. "
+    "Check the current state first, do not simply send it again."
+)
+NOT_DONE_429 = "Not executed: Opsgenie rate-limited the request. Wait a little and send it again."
+
+
 class OpsgenieError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        *,
+        retryable: bool | None = None,
+        refused: bool | None = None,
+        code: str | None = None,
+    ):
         self.status_code = status_code
         self.message = message
+        # explicit overrides for changes: a write whose outcome is unknown is not retryable,
+        # a 429 write was not carried out and is. `refused` = the vendor said no, nothing changed.
+        self.retryable = retryable
+        self.refused = refused
+        self._code = code  # explicit error code; the generated tools then use to_envelope() as is
         super().__init__(f"Opsgenie API error {status_code}: {message}")
 
     def to_envelope(self) -> str:
         code, retryable = _classify(self.status_code)
-        return error_envelope(code, self.message, retryable)
+        if self._code:
+            code = self._code
+        if self.retryable is not None:
+            retryable = self.retryable
+        env = error_envelope(code, self.message, retryable)
+        if self._code and self.status_code:
+            d = json.loads(env)
+            d["error"]["http_status"] = self.status_code
+            env = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+        return env
 
 
 class OpsgenieClient:
@@ -101,10 +131,13 @@ class OpsgenieClient:
     async def _request(
         self, method: str, path: str, params: dict | None = None, json_body: Any = None
     ) -> Any:
-        client = _get_http_client()
         url = f"{self._base_url}{path}"
         headers = self._headers()
         params = self._clean_params(params)
+        if method.upper() != "GET":
+            kwargs = {"json": json_body} if json_body is not None else {}
+            return await self._send_once(method, url, headers, params, **kwargs)
+        client = _get_http_client()
 
         last_exc: Exception | None = None
         for attempt in range(_MAX_RETRIES + 1):
@@ -169,7 +202,9 @@ class OpsgenieClient:
         if extra_headers:
             headers.update(extra_headers)
         url = f"{self._base_url}{path}"
-        attempts = _MAX_RETRIES + 1 if method.upper() == "GET" and not side_effect else 1
+        if method.upper() != "GET" or side_effect:
+            return await self._send_once(method, url, headers, self._clean_params(params), **kwargs)
+        attempts = _MAX_RETRIES + 1
         client = _get_http_client()
         for attempt in range(attempts):
             try:
@@ -184,6 +219,26 @@ class OpsgenieClient:
                 continue
             self._raise_for_status(resp)
             return self._parse_body(resp)
+
+    async def _send_once(self, method: str, url: str, headers: dict, params: dict, **kwargs: Any) -> Any:
+        """Send a change exactly once, never following a redirect, and say plainly whether it may have run."""
+        client = _get_http_client()
+        try:
+            resp = await client.request(
+                method, url, headers=headers, params=params, follow_redirects=False, **kwargs
+            )
+        except httpx.RequestError as e:
+            raise OpsgenieError(
+                0, f"{MAYBE_DONE} ({e or type(e).__name__})", retryable=False, refused=False, code="upstream_error"
+            ) from e
+        status = resp.status_code
+        if status == 429:
+            raise OpsgenieError(429, NOT_DONE_429, retryable=True, refused=True)
+        if 400 <= status < 500 and status != 408:
+            self._raise_for_status(resp)
+        if status >= 400 or 300 <= status < 400 or (status != 204 and not resp.content):
+            raise OpsgenieError(status, f"{MAYBE_DONE} (HTTP {status})", retryable=False, refused=False, code="upstream_error")
+        return self._parse_body(resp)
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
