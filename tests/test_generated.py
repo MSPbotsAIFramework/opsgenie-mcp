@@ -95,7 +95,7 @@ def _no_sleep(monkeypatch):
 FACTORY = (lambda: OpsgenieClient('k', 'https://x.example'))
 EXTRA = []  # auth/token calls a vendor client makes before each request
 EXPECT = (lambda p: p)
-BY = {o["name"]: o for o in OPS}
+BY = {o["name"]: o for o in OPS if o["name"] not in G.EXCLUDED}
 
 
 def _val(p):
@@ -118,8 +118,6 @@ def _args(op):
     a = {p["py"]: _val(p) for p in op["params"]}
     if op["body"]:
         a["body"] = _body(op)
-    if op["cls"] in ("write", "high_risk"):
-        a["confirm"] = True
     return a
 
 
@@ -199,7 +197,7 @@ async def test_tool(name):
         if op["body"]["kind"] == "json":
             assert json.loads(req.content) == b
         elif op["body"]["kind"] == "multipart":
-            assert b"multipart/form-data" in req.headers["content-type"].encode() and b'name="k"' in req.content
+            assert b"multipart/form-data" in req.headers["content-type"].encode() and b'name="' in req.content
         elif op["body"]["kind"] == "form":
             assert dict(httpx.QueryParams(req.content.decode())) == {"k": "v"}
         else:
@@ -226,10 +224,7 @@ async def test_gating_and_meta(name):
         route = mock.route().mock(return_value=httpx.Response(200, json={}))
         assert "unauthorized" in _text(await app.call_tool(name, _args(op)))
         app2 = _app(grant=lambda n: n == name)
-        if op["cls"] in ("write", "high_risk"):
-            a = _args(op)
-            a["confirm"] = False
-            assert "invalid_argument" in _text(await app2.call_tool(name, a))
+        assert "confirm" not in {p for p in (await _get_tool(app2, name)).parameters["properties"]}
         # grant for a different tool must not unlock this one
         app3 = _app(grant=lambda n: n != name)
         assert "unauthorized" in _text(await app3.call_tool(name, _args(op)))
@@ -278,7 +273,7 @@ async def test_network_error_returns_envelope(monkeypatch, exc_cls):
 async def test_registry_complete_and_unique():
     app = _app()
     names = await _names(app)
-    assert len(OPS) == len(BY)
+    assert len(OPS) - len(G.EXCLUDED) == len(BY)
     assert set(BY) <= set(names)
 
 

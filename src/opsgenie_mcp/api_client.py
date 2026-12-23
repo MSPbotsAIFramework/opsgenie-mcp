@@ -194,8 +194,11 @@ class OpsgenieClient:
         elif multipart_body is not None:
             headers.pop("Content-Type", None)
             kwargs["files"] = {
-                k: (None, json.dumps(v) if isinstance(v, (dict, list)) else str(v)) for k, v in multipart_body.items()
+                k: (None, json.dumps(v) if isinstance(v, (dict, list, bool)) else str(v))
+                for k, v in multipart_body.items() if k != "file_name"
             }
+            if "file" in multipart_body:  # a file part needs a file name
+                kwargs["files"]["file"] = (str(multipart_body.get("file_name") or "attachment"), str(multipart_body["file"]))
         elif content is not None:
             headers["Content-Type"] = content_type or "text/plain"
             kwargs["content"] = content.encode()

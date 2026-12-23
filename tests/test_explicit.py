@@ -12,7 +12,10 @@ from opsgenie_mcp.tools import explicit
 from opsgenie_mcp.tools.generated_ops import OPS
 
 OPEN = {explicit.HEADER: "1"}
-READS = {op["name"] for op in OPS if op["cls"] == "read"}
+from opsgenie_mcp.tools.generated_notes import EXCLUDED
+
+OPS = [op for op in OPS if op["name"] not in EXCLUDED]
+READS = {op["name"] for op in OPS}
 
 
 @pytest.fixture
@@ -77,11 +80,18 @@ def test_a_generated_tool_is_refused_without_the_header(rpc):
     assert not rpc.sent
 
 
-@pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_secrets(rpc, cls):
-    names = [op["name"] for op in OPS if op["cls"] == cls]
-    assert names
-    for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
-        assert name not in tools(rpc("tools/list", headers=OPEN))
-    assert not rpc.sent
+def test_every_class_is_opened_by_the_header(rpc):
+    listed = tools(rpc("tools/list", headers=OPEN))
+    for cls in ("read", "restricted_read", "write", "high_risk"):
+        names = [op["name"] for op in OPS if op["cls"] == cls]
+        assert names and all(n in listed for n in names)
+        assert not any("confirm" in listed[n]["inputSchema"].get("properties", {}) for n in names)
+
+
+def test_secret_tools_say_so_first():
+    from opsgenie_mcp.tools import generated as G
+
+    assert G.SECRET_TOOLS
+    for op in OPS:
+        if op["name"] in G.SECRET_TOOLS:
+            assert op["summary"].startswith("Returns a password / secret in plain text")

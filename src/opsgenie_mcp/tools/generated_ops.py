@@ -3,7 +3,7 @@ SPEC_VERSION = '2.0.0'
 # Response keys never returned (keys are lower-cased, not de-camel-cased): contact details, links, secrets, money,
 # custom fields, free-form notes/logs/output, scripts and commands.
 DROP_PATTERN = (
-    r"user_?name|e-?mail|phone|mobile|(^|_)login($|_)|pass(word|wd|phrase|code)|(^|_)pass($|_)|secret|token|api_?key|credential|certificate"
+    r"user_?name|e-?mail|phone|mobile|^to$|^owner$|^source$|acknowledged_?by|closed_?by|from_?user|recipient|address|participants?|(^|_)login($|_)|pass(word|wd|phrase|code)|(^|_)pass($|_)|secret|token|api_?key|credential|certificate"
     r"|signature|(^|_)pin($|_)|otp|bearer|authorization|private_?key"
     r"|url$|link|href|uri$|published_?id|report_?access"
     r"|cost(?!_?cent(re|er))|price|margin|profit|revenue|budget|hourly_?rate|billing_?rate|fee$"

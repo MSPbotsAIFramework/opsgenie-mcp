@@ -19,6 +19,9 @@ DEMOTE = frozenset((
     "opsgenie_list_schedule_override", "opsgenie_get_schedule_override",
     "opsgenie_list_user_teams", "opsgenie_list_user_escalations", "opsgenie_list_user_schedules",
 ))
+# Search and sort parameters that could reveal withheld values (user names are e-mail addresses).
+NO_PROBE = {"opsgenie_list_users": {"query", "sort_field", "order"}, "opsgenie_list_incidents": {"sort", "order"},
+            "opsgenie_list_integration_actions": {"limit", "offset"}}
 MAX_ITEMS = 50
 _PARAMS = {
     "limit": "Rows to return from a list (1-50, default 50); handled locally",
@@ -31,12 +34,42 @@ def _local(py, desc):
             "csv": False, "desc": desc, "local": True}
 
 
+SECRET_SUMMARY = {
+    "opsgenie_get_integration": "Returns a password / secret in plain text: the integration with its full settings, which can hold API keys, "
+                                "passwords and tokens. Get Integration with given id.",
+    "opsgenie_create_integration": "Returns a password / secret in plain text: the new integration with its settings, including its API key. "
+                                   "Creates a new integration.",
+}
+
+
+ADD_ATTACHMENT = {
+    "name": "opsgenie_add_attachment", "method": "POST", "path": "/v2/alerts/{identifier}/attachments", "cls": "write",
+    "summary": "Add Alert Attachment. Attaches a file to the alert. Body fields: file (the file content as text, required), "
+               "file_name (name shown in Opsgenie), user, index_file (index the file for search). The attachment can be removed again",
+    "params": [
+        {"py": "identifier", "wire": "identifier", "loc": "path", "req": True, "type": "string", "item": None, "enum": None,
+         "csv": False, "desc": "Identifier of the alert: id, tiny id or alias"},
+        {"py": "alert_identifier_type", "wire": "alertIdentifierType", "loc": "query", "req": False, "type": "string",
+         "item": None, "enum": ["id", "alias", "tiny"], "csv": False, "desc": "Type of the identifier (default id)"}],
+    "body": {"kind": "multipart", "req": True, "desc": "Fields: file (text content, required), file_name, user, index_file", "ct": "multipart/form-data"},
+    "oid": "addAttachment",
+}
+
+
 def apply(ops):
+    if not any(o["name"] == ADD_ATTACHMENT["name"] for o in ops):
+        ops.append(ADD_ATTACHMENT)
     for op in ops:
+        if op["name"] in SECRET_SUMMARY:
+            op["summary"] = SECRET_SUMMARY[op["name"]]
         if op["name"] in DEMOTE and op["cls"] == "read":
             op["cls"] = "restricted_read"
-        if op["cls"] != "read":
+        if op["cls"] not in ("read", "restricted_read"):
             continue
+        if op["name"] in NO_PROBE:
+            op["params"] = [p for p in op["params"] if p["py"] not in NO_PROBE[op["name"]]]
+        if op["name"] == "opsgenie_list_integration_actions":
+            continue  # several lists in one reply: not pageable locally
         if op["name"].startswith("opsgenie_list_") and not {p["py"] for p in op["params"]} & set(_PARAMS):
             op["params"] = op["params"] + [_local(k, v) for k, v in _PARAMS.items()]
             op["summary"] = (op["summary"] or op["name"]) + " Pages locally: limit 1-50, offset."
@@ -46,6 +79,8 @@ async def guard(op, kw, client):
     """Refuse out-of-range paging values before any vendor request."""
     from .generated import error_envelope
 
+    if op["name"] == "opsgenie_list_incidents" and "owner" in str(kw.get("query") or "").lower():
+        return error_envelope("invalid_argument", "query cannot filter on owner")
     for p in op["params"]:
         v = kw.get(p["py"])
         if v is None or p["py"] not in _PARAMS or not p.get("local"):
@@ -62,6 +97,11 @@ def _find_list(data):
         return None, None
     if isinstance(data, dict) and isinstance(data.get("data"), list):
         return data, "data"
+    inner = data.get("data") if isinstance(data, dict) else None
+    if isinstance(inner, dict):
+        lists = [k for k, v in inner.items() if isinstance(v, list)]
+        if len(lists) == 1:
+            return inner, lists[0]
     return None, None
 
 

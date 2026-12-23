@@ -50,21 +50,22 @@ def rpc(monkeypatch):
 
 
 @pytest.mark.parametrize("name", DEMOTED)
-def test_demoted_reads_are_not_registered(rpc, name):
+def test_demoted_reads_are_restricted_and_listed_with_the_header(rpc, name):
     assert BY[name]["cls"] == "restricted_read"
-    assert name not in {t["name"] for t in rpc("tools/list", headers=OPEN)["tools"]}
-    res = rpc("tools/call", {"name": name, "arguments": {"query": "x", "identifier": "x"}}, OPEN)
-    assert res["isError"]
+    assert name in {t["name"] for t in rpc("tools/list", headers=OPEN)["tools"]}
+    assert name not in {t["name"] for t in rpc("tools/list")["tools"]}
 
 
-def test_only_plain_reads_registered(rpc):
+from opsgenie_mcp.tools.generated_notes import EXCLUDED as G_EXCLUDED  # noqa: E402
+
+
+def test_all_classes_registered_with_the_header(rpc):
     listed = {t["name"] for t in rpc("tools/list", headers=OPEN)["tools"]}
-    generated = {o["name"] for o in OPS}
-    assert listed & generated == {o["name"] for o in OPS if o["cls"] == "read"}
+    assert {o["name"] for o in OPS if o["name"] not in G_EXCLUDED} <= listed
 
 
 def test_new_tools_hidden_and_uncallable_without_header(rpc):
-    names = {o["name"] for o in OPS if o["cls"] == "read"}
+    names = {o["name"] for o in OPS}
     assert names
     assert not names & {t["name"] for t in rpc("tools/list")["tools"]}
     for n in names:
@@ -342,3 +343,70 @@ async def test_write_non_json_200_is_unknown_but_read_still_works(monkeypatch):
     env = json.loads(e.value.to_envelope())["error"]
     assert env["retryable"] is False
     assert await c.get("/v2/alerts") == {"raw_response": "<html>hi</html>"}
+
+
+def test_contact_and_on_call_fields_are_dropped():
+    from opsgenie_mcp.tools import generated as G
+
+    out = json.loads(G.render({"data": [{"id": "1", "method": "sms", "to": "1-5551234567", "userAddress": {"line": "x"},
+                                         "onCallRecipients": ["a@b.c"], "onCallParticipants": [{"name": "a@b.c"}]}]}))
+    assert out == {"data": [{"id": "1", "method": "sms"}]}
+
+
+def test_list_users_has_no_search_or_sort():
+    assert not {"query", "sort_field", "order"} & {p["py"] for p in BY["opsgenie_list_users"]["params"]}
+
+
+def test_restricted_lists_page_locally():
+    for n in ("opsgenie_list_schedules", "opsgenie_list_escalations", "opsgenie_list_maintenance"):
+        assert {"limit", "offset"} <= {p["py"] for p in BY[n]["params"]}
+
+
+def test_calendar_exports_are_not_registered():
+    from opsgenie_mcp.tools import generated as G
+
+    assert {"opsgenie_export_schedule", "opsgenie_export_on_call_user"} <= set(G.EXCLUDED)
+
+
+@pytest.mark.asyncio
+async def test_add_attachment_sends_a_named_file():
+    from opsgenie_mcp.api_client import OpsgenieClient
+
+    seen = {}
+
+    async def send(client, request, **kw):
+        seen["body"] = b"".join([c async for c in request.stream])
+        return httpx.Response(201, json={"result": "ok"}, request=request)
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(httpx.AsyncClient, "send", send)
+    try:
+        await OpsgenieClient("k", "https://x").request(
+            "POST", "/v2/alerts/a/attachments", multipart_body={"file": "hello", "file_name": "n.txt", "user": "u"})
+    finally:
+        mp.undo()
+    assert b'filename="n.txt"' in seen["body"] and b"hello" in seen["body"] and b'name="user"' in seen["body"]
+
+
+def test_owner_and_user_name_keys_are_dropped():
+    from opsgenie_mcp.tools import generated as G
+
+    out = json.loads(G.render({"data": {"id": "1", "owner": "a@b.c", "source": "a@b.c", "report": {"acknowledgedBy": "a@b.c", "closedBy": "a@b.c"},
+                                        "fromUser": "a@b.c"}}))
+    assert out == {"data": {"id": "1"}}
+
+
+def test_incident_query_cannot_filter_on_owner_and_has_no_sort():
+    import asyncio
+    from opsgenie_mcp.tools import generated_review as R
+
+    assert not {"sort", "order"} & {p["py"] for p in BY["opsgenie_list_incidents"]["params"]}
+    assert "invalid_argument" in asyncio.run(R.guard(BY["opsgenie_list_incidents"], {"query": "Owner:x"}, None))
+
+
+def test_nested_list_pages_locally():
+    from opsgenie_mcp.tools import generated_review as R
+
+    rows = [{"name": f"h{i}"} for i in range(120)]
+    out = json.loads(R.shape(BY["opsgenie_list_heart_beats"], {"limit": 10, "offset": 100}, {"data": {"heartbeats": rows}}))
+    assert out["count"] == 10 and out["items"][0]["name"] == "h100"
