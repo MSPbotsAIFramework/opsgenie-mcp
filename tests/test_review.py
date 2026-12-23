@@ -328,3 +328,17 @@ async def test_ambiguous_write_code_is_upstream_error(monkeypatch, handler):
 def test_408_is_upstream_error_on_old_path():
     err = json.loads(OpsgenieError(408, "slow").to_envelope())["error"]
     assert err["code"] == "upstream_error"
+
+
+@pytest.mark.asyncio
+async def test_write_non_json_200_is_unknown_but_read_still_works(monkeypatch):
+    def h(req):
+        return httpx.Response(200, text="<html>hi</html>", headers={"content-type": "text/html"})
+
+    c = _client(monkeypatch, h)
+    with pytest.raises(OpsgenieError) as e:
+        await c.post("/v2/alerts", json_body={"message": "m"})
+    assert "may have executed" in e.value.message and "Check the current state" in e.value.message
+    env = json.loads(e.value.to_envelope())["error"]
+    assert env["retryable"] is False
+    assert await c.get("/v2/alerts") == {"raw_response": "<html>hi</html>"}

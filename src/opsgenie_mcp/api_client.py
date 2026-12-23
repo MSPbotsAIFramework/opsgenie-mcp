@@ -238,7 +238,10 @@ class OpsgenieClient:
             self._raise_for_status(resp)
         if status >= 400 or 300 <= status < 400 or (status != 204 and not resp.content):
             raise OpsgenieError(status, f"{MAYBE_DONE} (HTTP {status})", retryable=False, refused=False, code="upstream_error")
-        return self._parse_body(resp)
+        data = self._parse_body(resp)
+        if isinstance(data, dict) and set(data) == {"raw_response"}:  # a 200 that is not JSON confirms nothing
+            raise OpsgenieError(status, f"{MAYBE_DONE} (HTTP {status}, not JSON)", retryable=False, refused=False, code="upstream_error")
+        return data
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
